@@ -30,6 +30,13 @@ cmake --build build --target audiocpp
 This produces `libaudiocpp.so` / `libaudiocpp.dylib` / `audiocpp.dll` with
 `SOVERSION 0`. Nothing changes in a build that leaves the option off.
 
+On Linux, when `GGML_BLAS=ON` uses a non-system OpenBLAS installation, add the
+directory containing `libopenblas.so.0` before linking or running C API programs:
+
+```bash
+export LD_LIBRARY_PATH="/path/to/openblas/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
 ## When to use it
 
 | | best for | cost |
@@ -57,6 +64,17 @@ requests.
 - **Out parameters are optional.** Pass NULL for anything you do not want.
 - **Handles are not individually thread-safe.** Separate handles may be used
   concurrently from separate threads.
+
+### Random seeds
+
+For a model supporting `seed`, set `audiocpp_request_set_option(request,
+"seed", "-1")` to request a fresh random seed. The shared request resolver
+chooses an integer in `0..2147483647` before preparation and execution.
+An explicit `audiocpp_session_prepare` followed by execution of the same,
+unchanged request reuses that resolution. Another execution draws again;
+request mutation or stream reset invalidates pending preparation. The caller's
+stored option remains `-1`. Omitted and explicit nonnegative seeds retain
+existing behavior. Enable logging to record `request.seed` for replay.
 
 ### Lifetime
 
@@ -323,6 +341,13 @@ audiocpp_log_set(NULL, NULL);
 - The facade depends only on framework headers, never on `app/`, so the CLI and
   the C API stay independent of each other. The one consequence is that the
   backend-name mapping is duplicated from `app/cli/args.cpp`.
+- ASR families that chunk long audio with a VAD (`sense_asr`, `parakeet_tdt`,
+  `qwen3_asr`, `vibevoice_asr`, `moonshine_asr`, `lfm2_audio`, `lfm3_audio`)
+  default `<family>.vad_model_path` to `assets/framework/models/silero_vad`. That
+  default is looked up relative to the working directory first, then beside the
+  library and up to three directories above it. To use VAD chunking without
+  setting the option, ship `assets/framework/models/silero_vad/` beside the
+  library (or one level above its `libs/` folder).
 
 ## Test
 
@@ -373,6 +398,17 @@ ctest --test-dir build -R audiocpp_c_api --output-on-failure
 `audiocpp_c_api_parity` is the one that answers "is this actually working": the
 C API drives the same runtime the CLI does, so for identical inputs the two must
 produce identical output.
+
+The model test's alternate input defaults to eight seconds of deterministic,
+nonzero 44.1 kHz stereo samples generated in memory. Parity prepares the same
+PCM16 samples in its temporary directory and passes that WAV to independent C
+API and CLI runs; no committed alternate WAV or ffmpeg is needed. The stereo
+channels carry different signals. `parity.py --alt-audio /path/to/input.wav`
+keeps an explicit fixture override; an unreadable override fails the test.
+The C executable accepts the alternate WAV as its fourth positional argument
+(after model root, primary audio, and backend); omit it or pass `""` to generate
+samples. Use `""` when also supplying threads and `--log` in later positions.
+The primary audio default remains `assets/resources/sample_16k.wav`.
 
 Note that generative families draw noise per run — two unseeded `audiocpp_cli`
 Kokoro runs over the same text produce different audio — so the parity check
