@@ -7,6 +7,7 @@
 | BS-RoFormer | `bs_roformer` | `sep` | [BS-RoFormer](#bs-roformer) |
 | Built-in audio utilities | `builtin_audio_utils` | `s2s` denoise/enhance/super-resolution | [Built-in audio utilities](#built-in-audio-utilities) |
 | ControlFoley | `controlfoley` | `gen` Foley/SFX generation | [ControlFoley](#controlfoley) |
+| Dettato (experimental) | `dettato` | `midi` multi-instrument audio transcription | [Dettato](models/dettato.md) |
 | GTCRN | `gtcrn`, `gtcrn_dns3`, `gtcrn_vctk`, `gtcrn_streaming` | framework denoise utility API | [GTCRN](#gtcrn) |
 | HTDemucs | `htdemucs` | `sep` | [HTDemucs](#htdemucs) |
 | LFM2.5-Audio | `lfm2_audio` | `s2s` spoken chat (also `asr`, `tts`) | [LFM2.5-Audio](models/lfm2_audio.md) |
@@ -110,7 +111,7 @@ The conversion helper preserves the checkpoint's fused QKV weights, explicit
 `freqs_per_bands` layout, global final RMSNorm, and mask-estimator depth:
 
 ```bash
-python tests/bs_roformer/convert_reference_ckpt.py \
+python tools/gguf/bs_roformer_weights_prepare.py \
   --ckpt model_bs_roformer.ckpt \
   --config-path model_bs_roformer.yaml \
   --output-dir models/BS-RoFormer
@@ -264,7 +265,7 @@ curl -fL \
   https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/5c90dfd2-34c22ccb.th \
   -o models/htdemucs_6stems_source/5c90dfd2-34c22ccb.th
 
-python tests/demucs/convert_reference_ckpt.py \
+python tools/gguf/demucs_weights_prepare.py \
   --name htdemucs_6s \
   --repo models/htdemucs_6stems_source \
   --output-dir models/htdemucs_6stems_source
@@ -411,6 +412,13 @@ audiocpp_cli --task s2s --family miocodec --model models/MioCodec-25Hz-44.1kHz-v
 | `miocodec.content_graph_arena_mb` | integer >= 1 | `32` | Context or graph arena size in MiB. |
 | `miocodec.global_graph_arena_mb` | integer >= 1 | `32` | Context or graph arena size in MiB. |
 | `miocodec.wave_graph_arena_mb` | integer >= 1 | `32` | Context or graph arena size in MiB. |
+
+## Dettato
+
+[Dettato](models/dettato.md) is an experimental multi-instrument audio-to-MIDI
+transcriber with instrument grouping and drum transcription. Its F16 package
+location is `audio-cpp/audio.cpp-gguf/Dettato-GGUF`. See its model guide for conversion,
+options and numerical-parity limitations.
 
 ## MuScriptor
 

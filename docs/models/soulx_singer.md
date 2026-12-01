@@ -1,5 +1,8 @@
 # SoulX-Singer
 
+> [!WARNING]
+> If SOXR is unavailable, a built-in resampler is used. Output may differ from the SOXR path.
+
 SoulX-Singer supports singing synthesis (SVS) from aligned phonemes and notes or
 an F0 contour, and singing voice conversion (SVC) from existing vocals. Both use
 reference audio to select the voice. One family serves both tasks, with separate
@@ -29,7 +32,7 @@ Keep an upstream source checkout for its phoneme vocabulary and example metadata
 
 ```bash
 git clone https://github.com/Soul-AILab/SoulX-Singer models/SoulX-Singer-source
-python tests/soulx_singer/convert_gguf.py --variant svs \
+python tools/gguf/soulx_singer_convert.py --variant svs \
   --source models/SoulX-Singer/model.pt \
   --phoneset models/SoulX-Singer-source/soulxsinger/utils/phoneme/phone_set.json \
   --staging models/SoulX-Singer/svs-staging --type q8_0 \
@@ -72,7 +75,7 @@ and `model.safetensors` from [openai/whisper-base](https://huggingface.co/openai
 Then convert with the built GGUF tool:
 
 ```bash
-python tests/soulx_singer/convert_gguf.py --variant svc \
+python tools/gguf/soulx_singer_convert.py --variant svc \
   --source models/SoulX-Singer/model-svc.pt \
   --whisper models/whisper-base \
   --rmvpe models/SoulX-Singer-Preprocess/rmvpe/rmvpe.pt \
@@ -97,8 +100,8 @@ audiocpp_cli --task svc --family soulx_singer \
 ```
 
 The package contains all inference weights and configuration. F0 preprocessing
-requires a build with SOXR. Longer recordings are processed using pitch-aware
-segments with context; this is offline chunking, not streaming playback.
+prefers SOXR and uses the built-in sinc resampler with a warning when it is unavailable.
+Longer recordings are processed using pitch-aware segments with context; this is offline chunking, not streaming playback.
 
 ## Options
 

@@ -1,5 +1,8 @@
 # Voice Isolator
 
+> [!WARNING]
+> If SOXR is unavailable, a built-in resampler is used. Output may differ from the SOXR path.
+
 `voice_isolator` ports Inworld's Voice Isolator v1, a 48 kHz speech isolation model: it keeps the foreground voice and removes background sound. The release has two checkpoints that share one network. The offline checkpoint is two-sided and renders a recording in overlapping windows; the realtime checkpoint is causal and streams with a trained look-ahead.
 
 Upstream: [inworld/voice-isolator, pinned revision](https://huggingface.co/inworld/voice-isolator/tree/9b0285b3fe8403aa8e2f1dbb2165a80a4294c970). The weights are Apache-2.0; see [model licenses](../model_licenses.md).
@@ -93,7 +96,12 @@ for measured results.
 
 ## Performance
 
-Real-time factor (RTF) is processing time divided by audio duration, so values below 1.0 run faster than real time. On CPU (AMD Ryzen 9 9950X3D with AVX512-BF16, 16 threads, default Q8_0 cache and 4-frame blocks, best of three, `voice_isolator_warm_bench --backend cpu --threads 16`):
+The measurements below are historical. The removed
+[session harness](https://github.com/0xShug0/audio.cpp/blob/checkpoint/before-tests-cleanup/tests/voice_isolator/voice_isolator_warm_bench.cpp)
+and [original measurement notes](https://github.com/0xShug0/audio.cpp/blob/checkpoint/before-tests-cleanup/docs/models/voice_isolator.md)
+are pinned to the pre-cleanup backup tag; no replacement results are claimed.
+
+Real-time factor (RTF) is processing time divided by audio duration, so values below 1.0 run faster than real time. On CPU (AMD Ryzen 9 9950X3D with AVX512-BF16, 16 threads, default Q8_0 cache and 4-frame blocks, best of three, CPU harness with `--backend cpu --threads 16`):
 
 | Case | F32 weights | BF16 weights | Push p50 / p95 (BF16) |
 |---|---:|---:|---:|
@@ -106,7 +114,7 @@ Real-time factor (RTF) is processing time divided by audio duration, so values b
 
 Offline audio is rendered in 12 s windows that overlap by 2 s, so a clip a little longer than one window costs two: a 14 s clip runs at about 1.0 with BF16 weights, and a 418 s recording at 0.78. A 10 ms push runs one frame per graph and does not keep up with real time on this CPU; pushes of 40 ms or more do. The CLI feeds a stream in chunks of `block_frames` frames, 40 ms by default.
 
-On CUDA (NVIDIA RTX 5090, F32 weights, default F16 cache, best of three, `voice_isolator_warm_bench --backend cuda`):
+On CUDA (NVIDIA RTX 5090, F32 weights, default F16 cache, best of three, CUDA harness with `--backend cuda`):
 
 | Case | RTF | Push p50 / p95 |
 |---|---:|---:|
@@ -135,10 +143,10 @@ Offline memory does not grow with the recording beyond its samples: each window 
 
 ## GGUF
 
-The hosted GGUFs are made with `tests/voice_isolator/convert_gguf.py`, which packages either checkpoint as a self-contained F32 GGUF with the model spec and the checkpoint's architecture embedded:
+The hosted GGUFs are made with `tools/gguf/voice_isolator_convert.py`, which packages either checkpoint as a self-contained F32 GGUF with the model spec and the checkpoint's architecture embedded:
 
 ```bash
-python tests/voice_isolator/convert_gguf.py \
+python tools/gguf/voice_isolator_convert.py \
   --source models/voice-isolator/denoiser_realtime.safetensors \
   --output models/voice-isolator-gguf/voice-isolator-realtime-f32.gguf
 ```

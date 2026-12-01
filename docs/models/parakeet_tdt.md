@@ -12,29 +12,24 @@ archive.
 ## Build and run
 
 ```bash
-cmake --build build/<preset> --target parakeet_warm_bench
-
-build/<preset>/bin/parakeet_warm_bench \
-    --model models/parakeet-tdt-0.6b-v3 \
-    --audio tests/parakeet_tdt/assets/2086-149220-0033.wav \
-    --backend cpu   # or: --backend cuda
+cmake --build build/<preset> --target audiocpp_cli --parallel
 ```
 
-Equivalent CLI commands:
+CLI commands:
 
 ```bash
 # Offline full-context
 build/<preset>/bin/audiocpp_cli \
     --task asr --family parakeet_tdt \
     --model models/parakeet-tdt-0.6b-v3 --backend cpu \
-    --audio tests/parakeet_tdt/assets/2086-149220-0033.wav
+    --audio assets/asr_validation/librispeech/librispeech_test_clean_6930-75918-0000.wav
 
 # Offline bounded-window long-form
 build/<preset>/bin/audiocpp_cli \
     --task asr --family parakeet_tdt \
     --model models/parakeet-tdt-0.6b-v3 --backend cpu \
     --session-option parakeet_tdt.offline_mode=long_form \
-    --audio tests/parakeet_tdt/assets/2086-149220-0033.wav
+    --audio assets/asr_validation/librispeech/librispeech_test_clean_6930-75918-0000.wav
 
 # Buffered streaming from raw mono 16 kHz PCM
 ffmpeg -loglevel error -i input.wav -f f32le -ac 1 -ar 16000 - \
@@ -201,7 +196,7 @@ weight variant, not a new model family.
 
 Orukeet publishes a `.nemo` checkpoint rather than a Transformers-compatible
 safetensors package, so conversion goes through
-`tools/community_models/convert_orukeet.py`, which maps the 651 NeMo tensors
+`tools/gguf/parakeet_tdt_orukeet_convert.py`, which maps the 651 NeMo tensors
 to the audio.cpp layout, reuses the stock sidecars (verified against the
 `.nemo` config; the r3 export audit certifies the tokenizer is unchanged),
 and packs a standalone GGUF via `audiocpp_gguf`. The script never downloads
@@ -210,7 +205,7 @@ anything; point it at a local copy of the pinned r3 file:
 ```bash
 uv run --python 3.12 --with torch --with pyyaml --with safetensors \
     --with sentencepiece --with numpy \
-  tools/community_models/convert_orukeet.py \
+  tools/gguf/parakeet_tdt_orukeet_convert.py \
     --checkpoint path/to/orukeet-v0.1.0.nemo \
     --converter build/<preset>/bin/audiocpp_gguf \
     --gguf-output models/Orukeet-GGUF/orukeet-q8_0.gguf \
@@ -223,7 +218,7 @@ Source checkpoint SHA-256:
 `031c8ddab4845aeced904a7cde8e8aa57993b2e344716cf83a545b079c473b56`.
 
 Validated on CUDA (RTX 4070 Ti SUPER) against the golden clip
-(`tests/parakeet_tdt/assets/2086-149220-0033.wav`): all four storage
+([historical recording](https://github.com/0xShug0/audio.cpp/raw/9b286bc49bf255655968259759f6c525a9060873/tests/parakeet_tdt/assets/2086-149220-0033.wav)): all four storage
 variants reproduce the checked-in stock transcription byte-identically with
 word timestamps — F32 (~210 ms, ~35x realtime), F16 (~141 ms, ~53x),
 BF16 (~186 ms, ~40x), Q8_0 (~162 ms, ~46x); tested files are about 2.5 GB
@@ -312,18 +307,20 @@ defaults, not a deliberately handicapped configuration: `--threads` defaults
 to 8, and `parakeet_tdt.matmul_weight_type` defaults to `native`, which for
 this checkpoint means f32 (`config.json` declares `dtype: float32`).
 
-Re-measured on the current tree with the drift-cancelling harness (ABBA, 4
+For the historical measurements below, set `PARAKEET_HISTORICAL_AUDIO` to a
+local copy of the [original 7.435 s recording](https://github.com/0xShug0/audio.cpp/raw/9b286bc49bf255655968259759f6c525a9060873/tests/parakeet_tdt/assets/2086-149220-0033.wav).
+The shared input used by current tests is different; these timings were not rerun.
+
+Historically re-measured with the drift-cancelling harness (ABBA, 4
 passes, median of 5 iterations per run): tuned is **1.72x** default on CPU and
 **1.31x** on CUDA. Both defaults reproduce earlier figures closely; the CPU
 tuned row previously read ~750 ms, which was measured before the optimization
 pass and is now slightly conservative.
 
-```bash
-build/<preset>/bin/parakeet_warm_bench \
-    --model models/parakeet-tdt-0.6b-v3 --audio tests/parakeet_tdt/assets/2086-149220-0033.wav \
-    --backend cpu --threads 12 \
-    --session-option parakeet_tdt.matmul_weight_type=q8_0
-```
+The historical command and session harness are preserved in the
+[pre-cleanup guide](https://github.com/0xShug0/audio.cpp/blob/checkpoint/before-tests-cleanup/docs/models/parakeet_tdt.md) and
+[harness source](https://github.com/0xShug0/audio.cpp/blob/checkpoint/before-tests-cleanup/tests/parakeet_tdt/parakeet_warm_bench.cpp).
+These numbers were not re-measured after harness removal.
 
 Two settings account for essentially all of the tunable gap:
 
@@ -338,7 +335,7 @@ Two settings account for essentially all of the tunable gap:
 
 Measured over 120 FLEURS clips across 24 languages
 ([harness](../../tests/parakeet_tdt/multilingual/README.md),
-[raw transcripts](../../tests/parakeet_tdt/multilingual/results/README.md)):
+[raw transcripts](https://github.com/0xShug0/audio.cpp/blob/4363a483002df5b0c3eb83ae93addf0073de388c/tests/parakeet_tdt/multilingual/results/README.md)):
 
 | weight type | encode speed | transcript identical to f32 | absolute WER |
 |---|---|---|---|
@@ -395,6 +392,6 @@ and rejected are in
 
 ## Related Families
 
-[Phonon-2 ASR](phonon2_asr.md), [Underdog Bark 3](underdog_bark3.md), and
-[Haas Japanese ASR](haas.md) have dedicated families and usage guides while
+[Phonon-2 ASR](phonon2_asr.md), [Underdog Bark 3](underdog_bark3.md),
+[Haas Japanese ASR](haas.md), and [Fluid Speech Pro](fluid_speech.md) have dedicated families and usage guides while
 sharing the Parakeet implementation. Select their own `--family` values.
