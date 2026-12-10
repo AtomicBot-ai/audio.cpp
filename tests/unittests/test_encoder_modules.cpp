@@ -13,6 +13,8 @@
 #include "engine/framework/modules/weight_binding.h"
 #include "engine/framework/runtime/graph_optimizer.h"
 
+#include <ggml-alloc.h>
+
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -168,6 +170,45 @@ struct CpuModuleRunner {
 };
 
 using ModuleRunner = CpuModuleRunner;
+
+void test_factorized_linear_projection() {
+    using engine::core::TensorShape;
+    using engine::core::write_tensor_f32;
+    CpuModuleRunner runner;
+    const auto input = runner.make_f32(TensorShape::from_dims({1, 2, 3}));
+    const auto first = runner.make_f32(TensorShape::from_dims({2, 3}));
+    const auto last = runner.make_f32(TensorShape::from_dims({3, 2}));
+    const auto bias = runner.make_f32(TensorShape::from_dims({3}));
+    const auto output = engine::modules::LinearModule({3, 3, true})
+        .build(runner.ctx, input, {last, bias, first});
+    require(output.shape.rank == input.shape.rank && output.shape.dims == input.shape.dims, "factorized projection preserves leading dimensions");
+    runner.allocate_tensors();
+    write_tensor_f32(input, {1, 2, 3, -1, 1, 2});
+    write_tensor_f32(first, {2, -1, 1, 1, 0, 2});
+    write_tensor_f32(last, {1, 2, -1, 1, 3, -2});
+    write_tensor_f32(bias, {0.5F, -1, 2});
+    require_allclose(runner.run_f32(output), {17.5F, 3, -3, 5.5F, 3, -7}, 1e-6F,
+        "factorized projection with output bias");
+}
+
+void test_factorized_linear_cuda_f16_graph() {
+    using namespace engine;
+    using core::TensorShape;
+    CpuModuleRunner runner;
+    auto ctx = runner.ctx;
+    // Exercise CUDA graph construction on hosts without a CUDA device.
+    ctx.backend_type = core::BackendType::Cuda;
+    const auto input = core::make_tensor(ctx, GGML_TYPE_F16, TensorShape::from_dims({4, 8}));
+    const auto first = core::make_tensor(ctx, GGML_TYPE_F16, TensorShape::from_dims({6, 8}));
+    const auto last = core::make_tensor(ctx, GGML_TYPE_F16, TensorShape::from_dims({10, 6}));
+    const auto bias = runner.make_f32(TensorShape::from_dims({10}));
+    modules::LinearConfig config{8, 10, true};
+    config.cuda_f16_output = true;
+
+    const auto output = modules::LinearModule(config).build(ctx, input, {last, bias, first});
+    core::validate_shape(output, TensorShape::from_dims({4, 10}), "factorized FP16 output");
+    require(output.tensor->type == GGML_TYPE_F16, "factorized CUDA projection must preserve FP16 output");
+}
 
 std::vector<float> make_patterned_f32(size_t count, float phase, float scale) {
     std::vector<float> values(count, 0.0f);
@@ -458,6 +499,72 @@ void test_graph_optimizer_unary_broadcast_scale_matches_repeat() {
     } else {
         std::cout << "encoder_module_test: skipping cuda unary broadcast scale\n";
     }
+}
+
+void test_graph_optimizer_keeps_copies_that_back_views() {
+    // reshape(cont(x)) with x already contiguous, then strided even/odd views (rotary-style pairs). The views keep
+    // the CONT as view_src, so folding it must not leave them without storage under ggml_gallocr.
+    auto run_case = [](engine::core::BackendType backend_type,
+                       engine::runtime::GraphOptimizationBackend optimizer_backend,
+                       const std::string & label) {
+        ModuleRunner runner;
+        set_runner_backend(runner, backend_type);
+        ggml_context * g = runner.ctx.ggml;
+
+        auto input = runner.make_f32(engine::core::TensorShape::from_dims({3, 8}));
+        ggml_set_input(input.tensor);
+        ggml_tensor * x = ggml_scale(g, input.tensor, 1.0f);
+        ggml_tensor * pairs = ggml_reshape_3d(g, ggml_cont(g, x), 2, 4, 3);
+        ggml_tensor * even = ggml_view_3d(g, pairs, 1, 4, 3, pairs->nb[1], pairs->nb[2], 0);
+        ggml_tensor * odd = ggml_view_3d(g, pairs, 1, 4, 3, pairs->nb[1], pairs->nb[2], ggml_element_size(pairs));
+        ggml_tensor * output = ggml_mul(g, even, odd);
+        ggml_set_output(output);
+
+        ggml_cgraph * graph = ggml_new_graph_custom(runner.ggml, kTestGraphNodes, false);
+        ggml_build_forward_expand(graph, output);
+        auto options = engine::runtime::graph_optimization_options_for_backend(optimizer_backend, true);
+        // Runtimes that allocate with ggml_gallocr keep views in the schedule.
+        options.elide_metadata_only_ops = false;
+        engine::runtime::optimize_graph(*graph, options);
+
+        std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> allocator(
+            ggml_gallocr_new(ggml_backend_get_default_buffer_type(runner.backend)), ggml_gallocr_free);
+        require(ggml_gallocr_alloc_graph(allocator.get(), graph), "allocate view-of-copy graph on " + label);
+        for (const ggml_tensor * view : {pairs, even, odd}) {
+            require(view->view_src->buffer != nullptr && view->data != nullptr,
+                    "graph optimizer left a view of a folded copy without storage on " + label);
+        }
+
+        const std::vector<float> values = make_patterned_f32(24, 0.3f, 1.0f);
+        engine::core::write_tensor_f32(input, values);
+        ggml_backend_graph_compute(runner.backend, graph);
+
+        std::vector<float> expected(12);
+        for (size_t i = 0; i < expected.size(); ++i) {
+            expected[i] = values[2 * i] * values[2 * i + 1];
+        }
+        std::vector<float> actual;
+        engine::core::read_tensor_f32_into(output, actual);
+        require_allclose(actual, expected, 0.0f, "view of folded copy " + label);
+    };
+
+    run_case(engine::core::BackendType::Cpu, engine::runtime::GraphOptimizationBackend::Cpu, "cpu");
+    run_case(engine::core::BackendType::Cpu, engine::runtime::GraphOptimizationBackend::Gpu, "cpu with gpu options");
+    if (backend_is_available(engine::core::BackendType::Cuda)) {
+        run_case(engine::core::BackendType::Cuda, engine::runtime::GraphOptimizationBackend::Gpu, "cuda");
+    } else {
+        std::cout << "encoder_module_test: skipping cuda view of folded copy\n";
+    }
+
+    // A copy that no view aliases is still folded.
+    ModuleRunner runner;
+    auto input = runner.make_f32(engine::core::TensorShape::from_dims({4}));
+    ggml_tensor * x = ggml_scale(runner.ctx.ggml, input.tensor, 2.0f);
+    ggml_tensor * output = ggml_mul(runner.ctx.ggml, ggml_cont(runner.ctx.ggml, x), x);
+    ggml_cgraph * graph = ggml_new_graph_custom(runner.ggml, kTestGraphNodes, false);
+    ggml_build_forward_expand(graph, output);
+    const auto report = engine::runtime::optimize_graph(*graph, engine::runtime::GraphOptimizationBackend::Cpu, true);
+    require(report.identity_materializations_elided == 1, "graph optimizer should still fold an unaliased copy");
 }
 
 void test_relative_attention_fused_qkv_matches_split_and_cached_pos() {
@@ -1621,6 +1728,8 @@ int main(int argc, char ** argv) {
             std::cout << "SELU reference and backend lowering: passed\n";
             return 0;
         }
+        test_factorized_linear_projection();
+        test_factorized_linear_cuda_f16_graph();
         test_batched_rope_matches_independent_rows();
         test_cuda_f16_lowerings_default_off();
         test_mul_optional_broadcasting();
@@ -1642,6 +1751,7 @@ int main(int argc, char ** argv) {
         test_graph_optimizer_elides_metadata_nodes_without_changing_output();
         test_graph_optimizer_two_sided_broadcast_binary_matches_repeat();
         test_graph_optimizer_unary_broadcast_scale_matches_repeat();
+        test_graph_optimizer_keeps_copies_that_back_views();
         test_relative_attention_fused_qkv_matches_split_and_cached_pos();
         test_legacy_relative_position_layout();
         test_relative_attention_specialized_flash_matches_reference_on_realistic_shapes();

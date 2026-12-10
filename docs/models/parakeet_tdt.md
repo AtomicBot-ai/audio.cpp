@@ -97,6 +97,41 @@ types stored in that file. The performance study below used the safetensors
 package plus session-time storage conversion; the GGUF checks validate
 standalone loading and output, not a separate GGUF-vs-safetensors speed claim.
 
+## Converting stock Parakeet GGUFs
+
+Use the unmodified `nvidia/parakeet-tdt-0.6b-v3` snapshot at revision
+`541d1f99c6b0c3cd0b11a95167540bb8edefd82b`:
+
+```bash
+python tools/gguf/parakeet_tdt_convert.py \
+    --source models/parakeet-tdt-0.6b-v3 \
+    --converter build/debug/bin/audiocpp_gguf \
+    --output models/Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-q8_0.gguf \
+    --type q8_0
+```
+
+Use `--type f16` and a different destination for an F16 package. The script
+checks the stock checkpoint identity and changes only its embedded configuration;
+projection weights are not divided by 32. The native converter performs the
+requested weight conversion and preserves the other sidecars.
+
+`encoder_config.subsampling_scale_mode` is a package enum:
+
+| Mode | Loader behavior |
+|---|---|
+| Missing or `legacy` | Preserve the unconditional ×√hidden_size projection fold. |
+| `config` | Honor `encoder_config.scale_input`: ×√hidden_size when true, otherwise ×1. |
+
+The script writes `config` mode, correcting stock Parakeet's long-silence failure.
+Existing unmarked packages, including conversion-adjusted Phonon-2, Bark 3 and
+Fluid Speech, keep their previous behavior. This is embedded package metadata,
+not a CLI or session option. Unknown modes are rejected.
+
+> [!NOTE]
+> The correction requires both a newly marked GGUF and a loader supporting this
+> mode. Older builds ignore the marker and retain legacy scaling. Existing stock
+> GGUFs remain unmarked and must be replaced; they are not fixed automatically.
+
 ## Model
 
 | Field | Value |
@@ -148,6 +183,7 @@ checkpoint or session setting, or leaves the optional value unset as described.
 | `parakeet_tdt.right_context_sec` | `float` | `2` | Future lookahead included when re-encoding each buffered-streaming window in seconds; default 2 and adds equivalent partial-result latency. Also applies to offline fixed/long_form windows. Declared range: minimum 0. |
 | `parakeet_tdt.streaming_attention_mode` | `full_context` | `full_context` | Attention policy inside each buffered window. full_context preserves bidirectional attention over the bounded window. |
 | `parakeet_tdt.offline_mode` | `full_context`, `long_form`, `auto` | `full_context` | Offline encoder scheduling. full_context encodes the whole utterance, long_form uses bounded overlapping windows, and auto selects long_form beyond audio_chunk_threshold_sec. |
+| `parakeet_tdt.long_form_strategy` | `stateful`, `stateless` | `stateful` | Offline long-form decoder strategy. stateful preserves incremental center decoding; stateless decodes full windows independently and selects words by timestamp midpoint. |
 | `parakeet_tdt.audio_chunk_threshold_sec` | `float` | `30.0` | Duration threshold used by offline_mode=auto before switching to bounded-window long-form execution; default 30 seconds. Declared range: minimum 0.001. |
 | `parakeet_tdt.vad_model_path` | `path` | `assets/framework/models/silero_vad` | VAD model path used by audio_chunk_mode=vad (any built-in VAD family); default assets/framework/models/silero_vad. |
 
@@ -163,6 +199,7 @@ native cache-aware streaming.
 |---|---|---|
 | Offline `full_context` | Whole utterance; quadratic attention grows with duration | One final result |
 | Offline `long_form` | Bounded overlapping windows; center regions decoded once | One final result |
+| Offline `long_form`, strategy `stateless` | Fresh decoder per complete window; words selected by timestamp midpoint | One final result |
 | Streaming | Same bounded windows with retained predictor state | Partial snapshots after right-context lookahead, then a final result |
 
 ## Architecture
@@ -280,6 +317,23 @@ requires mono 16 kHz input. Request `audio_chunk_mode=fixed` selects this
 bounded-window scheduler even when `offline_mode=full_context`. Set the session
 option `parakeet_tdt.audio_chunk_duration_sec` for its center-window duration;
 the request option `audio_chunk_duration_sec` only controls VAD chunk duration.
+
+To opt into NeMo-style independent offline windows, use:
+
+```bash
+--session-option parakeet_tdt.offline_mode=long_form \
+--session-option parakeet_tdt.long_form_strategy=stateless
+```
+
+This decodes each complete context window with a fresh predictor, then retains
+words whose timestamp midpoints belong to its center region. Word ends use token
+durations rather than extending through silence to the next word. A final tail
+shorter than two encoder frames joins the preceding chunk. Existing window sizes
+and context controls still apply. This can recover speech after long silent gaps,
+but context-dependent recognition errors remain possible, as in upstream NeMo.
+Context warm-up adds decoder work; the output token limit counts only retained
+tokens. Existing `long_form`, `auto`, full-context, streaming and VAD behavior is
+unchanged unless the stateless strategy is explicitly selected.
 
 Set `--request-option audio_chunk_mode=vad` to use Silero VAD-planned speech
 spans instead of fixed windows. VAD mode uses
