@@ -8,6 +8,8 @@ For adapter loading and merged GGUF export, see the [LoRA guide](lora.md).
 | AuK (experimental) | `auk` | `tts`, `clon`, `gen` editing | [AuK](models/auk.md) |
 | BreezeTTS 2 | `breeze_tts` | `tts`, `clon` | [BreezeTTS 2](models/breeze_tts.md) |
 | Chatterbox | `chatterbox` | `tts`, `clon`, `vc` | [Chatterbox](#chatterbox) |
+| Chatterbox Turbo | `chatterbox_turbo` | `tts` | [Chatterbox Turbo](#chatterbox-turbo) |
+| Chotu-TTS v0.3 | `chotu_tts` | `tts` | [Chotu-TTS](models/chotu_tts.md) |
 | Confucius4-TTS | `confucius4_tts` | `tts`, `clon` | [Confucius4-TTS](#confucius4-tts) |
 | CosyVoice3 | `cosyvoice3` | `tts`, `clon` | [CosyVoice3](models/cosyvoice3.md) |
 | DotTTS | `dots_tts` | `tts`, `clon` | [DotTTS](#dottts) |
@@ -26,26 +28,28 @@ For adapter loading and merged GGUF export, see the [LoRA guide](lora.md).
 | IndexTTS2.5 | `index_tts2` (variant `2.5`) | `tts` | [IndexTTS](models/index_tts2.md) |
 | Inflect Micro v2 | `inflect_v2` | `tts` | [Inflect v2](#inflect-v2) |
 | Irodori-TTS | `irodori_tts` | `tts`, `vdes` | [Irodori-TTS](#irodori-tts) |
-| Kitten TTS 2 | `kitten_tts2` | `tts`, `clon` | [Kitten TTS 2](models/kitten_tts2.md) |
+| Irodori-TTS v5 | `irodori_tts_v5` | `tts`, `clon`, `vdes` | [Irodori-TTS v5](models/irodori_tts_v5.md) |
 | kale-tts-1 (tiny, nano) | `kale_tts` | `tts` | [kale-tts-1](models/kale_tts.md) |
+| Kitten TTS 2 | `kitten_tts2` | `tts`, `clon` | [Kitten TTS 2](models/kitten_tts2.md) |
 | KittenTTS Mini 0.8 / TTS2 Mini | `kitten_tts` | `tts` | [KittenTTS](models/kitten_tts.md) |
 | Kokoro 82M | `kokoro_tts` | `tts` | [Kokoro 82M](models/kokoro_tts.md) |
 | KugelAudio-0-Open | `kugelaudio` | `tts` | [KugelAudio](models/kugelaudio.md) |
 | LFM2.5-Audio | `lfm2_audio` | `asr`, `tts`, `s2s` | [LFM2.5-Audio](models/lfm2_audio.md) |
 | LFM3-Audio | `lfm3_audio` | `asr`, `tts`, `s2s` | [LFM3-Audio](models/lfm3_audio.md) |
 | Libra-TTS | `libra_tts` | `tts` | [Libra-TTS](community_models/libra_tts.md) |
+| LongCat-AudioDiT2 NAR 3.5B DMDR | `longcat_audiodit2` | `tts`, `clon` | [LongCat-AudioDiT2](models/longcat_audiodit2.md) |
 | M5-TTS 50M VoiceClone / CustomVoice | `m5_tts` | `tts`, `clon` | [M5-TTS](models/m5_tts.md) |
 | MagpieTTS | `magpie_tts` | `tts` | [MagpieTTS](#magpietts), [full guide](models/magpie_tts.md) |
 | Maya1 | `maya1` | `tts`, `vdes` | [Maya1](models/maya1.md) |
-| MiniMax-H3 | `minimax_h3` | `gen` dialogue audio | [MiniMax-H3](models/minimax_h3.md) |
 | Ming 3.0 Audio Tiny | `ming3_audio` | `tts`, `clon`, `s2s` | [Ming Audio](models/ming3_audio.md) |
 | Ming 3.0 TTS 0.5B | `ming3_tts` | `tts`, `clon`, `vdes` | [Ming TTS](models/ming3_tts.md) |
+| MiniMax-H3 | `minimax_h3` | `gen` dialogue audio | [MiniMax-H3](models/minimax_h3.md) |
 | MioTTS | `miotts` | `tts`, `clon` | [MioTTS](models/miotts.md) |
 | MiraTTS | `mira_tts` | `tts`, `clon` | [MiraTTS](models/mira_tts.md) |
+| MOSS-TTSD | `moss_ttsd` | `tts`, `clon` | [MOSS-TTSD](models/moss_ttsd.md) |
 | MOSS-TTS-Local | `moss_tts_local` | `tts`, `clon` | [MOSS-TTS-Local](#moss-tts-local) |
 | MOSS-TTS-Nano | `moss_tts_nano` | `tts`, `clon` | [MOSS-TTS-Nano](#moss-tts-nano) |
 | MOSS-TTS-v1.5 | `moss_tts_v15` | `tts`, `clon` | [MOSS-TTS-v1.5](models/moss_tts_v15.md) |
-| MOSS-TTSD | `moss_ttsd` | `tts`, `clon` | [MOSS-TTSD](models/moss_ttsd.md) |
 | MOSS-VoiceGenerator | `moss_voicegen` | `vdes` | [MOSS-VoiceGenerator](models/moss_voicegen.md) |
 | NeuTTS | `neutts` | `tts` | [NeuTTS](#neutts) |
 | OmniVoice | `omnivoice` | `tts`, `clon`, `vdes` | [OmniVoice](#omnivoice), [full guide](models/omnivoice.md) |
@@ -242,7 +246,7 @@ audiocpp_cli --task tts --family chatterbox_turbo --model models/Chatterbox-Turb
 |---|---|---:|---|
 | `--temperature` | float | `0.8` | T3 sampling temperature. |
 | `--top-p` | float | `0.95` | T3 nucleus sampling limit. |
-| `top_k` (session option) | integer | `1000` | T3 top-k sampling limit. |
+| `--request-option top_k` | integer | `1000` | T3 top-k sampling limit. |
 | `--repetition-penalty` | float | `1.2` | T3 repetition penalty. |
 | `--max-tokens` | integer | `1000` | Maximum generated T3 tokens. |
 
@@ -507,7 +511,7 @@ limitations.
 
 ## Irodori-TTS
 
-Irodori-TTS is Japanese TTS under `--family irodori_tts`. v4 Small is the preferred GGUF-first package and supports no-reference speech, reference-conditioned speech, and instruction-based voice design in one checkpoint. The older 500M v3 and 600M v3 VoiceDesign packages remain supported for existing users. See [Irodori-TTS](models/irodori_tts.md) for v3/v4 differences, GGUF variants, options, and compatibility aliases.
+Irodori-TTS is Japanese TTS under `--family irodori_tts`. v4 Small is the preferred GGUF-first package and supports no-reference speech, reference-conditioned speech, and instruction-based voice design in one checkpoint. The older 500M v3 and 600M v3 VoiceDesign packages remain supported for existing users. See [Irodori-TTS](models/irodori_tts.md) for v3/v4 differences, GGUF variants, options, and compatibility aliases. v5 checkpoints run under `--family irodori_tts_v5`; see [Irodori-TTS v5](models/irodori_tts_v5.md).
 
 ## MagpieTTS
 
@@ -899,6 +903,67 @@ audiocpp_cli --task tts --family supertonic --model /path/to/supertonic-3 --back
 
 The legacy request name `speaking_rate` remains accepted for `speed`. Use only
 one name for each request control.
+
+### Q8_0 Package
+
+A Q8_0 package can be made from the F16 package. Every tensor keeps its F16
+package type except the 88 ConvNeXt pointwise kernels of the text encoder, the
+flow (vector estimator) and the vocoder, which become Q8_0 stored as
+`[out, in]` and run as linears. Attention projections, depthwise convs,
+embeddings, norms and the duration predictor stay as they are.
+
+```bash
+names=()
+for b in 0 6 12 18; do for i in 0 1 2 3; do names+=("vector_estimator.vector_estimator.tts.ttl.vector_field.main_blocks.$b.convnext.$i"); done; done
+for b in 2 4 8 10 14 16 20 22; do names+=("vector_estimator.vector_estimator.tts.ttl.vector_field.main_blocks.$b.convnext.0"); done
+for i in 0 1 2 3; do names+=("vector_estimator.vector_estimator.tts.ttl.vector_field.last_convnext.convnext.$i"); done
+for i in 0 1 2 3 4 5; do names+=("text_encoder.tts.ttl.text_encoder.convnext.convnext.$i"); done
+for i in 0 1 2 3 4 5 6 7 8 9; do names+=("vocoder.tts.ae.decoder.convnext.$i"); done
+args=()
+for n in "${names[@]}"; do
+  args+=(--keep-type "weights/$n.pwconv1.weight=q8_0" --keep-type "weights/$n.pwconv2.weight=q8_0")
+done
+audiocpp_gguf --input supertonic-3-f16.gguf --output supertonic-3-q8_0.gguf --type orig "${args[@]}" --overwrite
+```
+
+| Package | Size | Tensors |
+|---|---:|---|
+| `supertonic-3-f16.gguf` | 313 MB | 524 F32, 174 F16, 72 I64 |
+| `supertonic-3-q8_0.gguf` | 193 MB | 504 F32, 106 F16, 88 Q8_0, 72 I64 |
+
+CPU synthesis time for 17.8 s of speech (one voice, without model load, median
+of 3 or 5 runs); `optimized_v1` is `--backend-impl optimized_v1`:
+
+| CPU, threads | F16 | Q8_0 | Q8_0, `optimized_v1` |
+|---|---:|---:|---:|
+| Xeon Gold 5412U, 8 | 2.55 s | 2.10 s | 1.18 s |
+| Xeon Gold 5412U, 16 | 1.92 s | 1.51 s | 0.86 s |
+| Ryzen 9 5950X (AVX2), 7 | 2.91 s | 2.31 s | 2.21 s |
+| Ryzen 9 5950X (AVX2), 14 | 2.17 s | 1.89 s | 1.95 s |
+
+Peak RSS drops from 345 MB to 233 MB.
+
+Quality, ten preset voices reading the same 42-word Russian text (420 words),
+transcribed with GigaAM-v4: F16 has 4 word errors, Q8_0 1 (default kernels) or
+2 (`optimized_v1`) on the Xeon and 0 on the Ryzen, at the same places where F16
+also errs. Durations equal the F16 ones to the sample. Waveforms drift, since
+the flow amplifies any rounding: correlation with the F16 output averages 0.88
+(spectral correlation 0.96); F16 with another seed gives 0.02 (0.49).
+
+GPU backends: on CUDA (RTX 5060 Ti) and Metal (Apple M1) both packages load
+and run with no unsupported ops, and the F16 package output is byte-identical
+to the previous runtime on both. Synthesis time for the same 17.8 s,
+median of 3:
+
+| Backend | F16 | Q8_0 |
+|---|---:|---:|
+| CUDA, RTX 5060 Ti | 0.336 s | 0.310 s |
+| Metal, Apple M1 | 0.87 s | 0.81 s |
+
+Word errors with the Q8_0 package: CUDA 2 of 420 (F16 3), Metal 3 of 168 on
+four voices (F16 2), all in phrases where F16 also errs. On both backends the
+durations differ from the CPU ones by a few milliseconds (up to 8 ms), with the
+F16 package as well.
 
 ## VibeVoice
 

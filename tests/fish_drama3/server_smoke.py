@@ -21,6 +21,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--output-directory', type=Path, required=True)
 parser.add_argument('--base-url', default='http://127.0.0.1:8035')
 parser.add_argument('--timeout', type=float, default=600, help='Per-request timeout, including a cold model load')
+parser.add_argument('--lora-ids', nargs=2, metavar=('A', 'B'),
+                    help='Check two distinct Drama 3 tower adapters installed under fish_drama3.lora_root')
 arguments = parser.parse_args()
 arguments.output_directory.mkdir(parents=True, exist_ok=True)
 report = {'base_url': arguments.base_url, 'family': 'fish_drama3', 'checks': {}}
@@ -151,7 +153,7 @@ try:
                       'seed': 123, 'max_tokens': 200, 'options': {'reference_text': speech['input']}}
     cloned = json_request('/v1/tasks/run', {'model': 'drama-3', 'request': cloned_request})
     cloned_audio = base64.b64decode(cloned['audio'])
-    info, _ = wav_info(cloned_audio)
+    info, default_pcm = wav_info(cloned_audio)
     assert not cloned['custom_schema_output']['data']['reached_limit']
     (arguments.output_directory / 'drama3-http-clone.wav').write_bytes(cloned_audio)
     preencoded_request = {'text': cloned_request['text'], 'seed': 123, 'max_tokens': 200,
@@ -177,6 +179,39 @@ try:
     info['per_chunk_max_tokens'] = 150
     report['checks']['long_form_chunking'] = info
 
+    if arguments.lora_ids:
+        # Keep the text, reference, sampler and seed fixed. Only the adapter changes.
+        def clone_pcm(adapter_id=None):
+            options = cloned_request['options'].copy()
+            if adapter_id is not None:
+                options['lora_id'] = adapter_id
+            body = dict(cloned_request, options=options)
+            result = json_request('/v1/tasks/run', {'model': 'drama-3', 'request': body})
+            return wav_info(base64.b64decode(result['audio']))[1]
+
+        a, b = arguments.lora_ids
+        # An empty ID overrides default_request_options.lora_id for this request.
+        base_pcm = clone_pcm('')
+        first_a = clone_pcm(a)
+        first_b = clone_pcm(b)
+        assert len({first_a, first_b, base_pcm}) == 3, 'Use two distinct, nonzero adapters.'
+        assert clone_pcm(a) == first_a, 'Switching back to A changed seeded PCM.'
+        assert clone_pcm('') == base_pcm, 'Clearing the adapter failed to restore base audio.'
+        # Leave a non-default adapter active so omission must actually switch back.
+        other_pcm = clone_pcm(b if first_a == default_pcm else a)
+        assert other_pcm != default_pcm, 'Expected a non-default adapter before testing omission.'
+        assert clone_pcm() == default_pcm, 'Omitting the adapter failed to restore default audio.'
+        report['checks']['tower_lora'] = {
+            'distinct': True, 'restored_a': True, 'restored_base': True, 'restored_default': True}
+
+    # A positive request budget larger than the maximum context is capped after prefill.
+    oversized = json_request('/v1/tasks/run', {'model': 'drama-3', 'request': {
+        'text': 'Hello.', 'max_tokens': 262145, 'seed': 123}})
+    info, _ = wav_info(base64.b64decode(oversized['audio']))
+    frames = oversized['custom_schema_output']['data']['frames']
+    assert 0 < frames < 262145, 'Speech exceeded the available context.'
+    report['checks']['oversized_frame_budget'] = dict(info, frames=frames)
+
     malformed_history = (arguments.output_directory / 'malformed-history.json').resolve()
     malformed_history.write_text('[', encoding='utf-8')
     malformed_artifact = {'id': 'drama3_take', 'kind': 'acoustic_tokens',
@@ -184,10 +219,10 @@ try:
                           'meta': {'family': 'fish_drama3', 'schema': 'drama3_take_v1'}}
     rejected = []
     invalid_requests = [
+        {'text': 'Hello.', 'options': {'lora_id': '../adapter'}},
         {'text': '<|speaker:16|> Hello.', 'max_tokens': 50},
         {'text': '<|im_start|> Hello.', 'max_tokens': 50},
         {'text': 'Hello.', 'max_tokens': 0},
-        {'text': 'Hello.', 'max_tokens': 262145},
         {'text': 'Hello.', 'voice_ref': str(reference_path), 'max_tokens': 50},
         {'text': 'Hello.', 'max_tokens': 50,
          'options': {'references': json.dumps([{'text': 'Hello.', 'vq_codes': [[0]] * 9}])}},

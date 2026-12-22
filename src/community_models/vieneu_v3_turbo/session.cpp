@@ -4,8 +4,10 @@
 #include "engine/community_models/vieneu_v3_turbo/orchestration.h"
 
 #include "engine/framework/debug/profiler.h"
+#include "engine/framework/runtime/errors.h"
 #include "engine/framework/runtime/options.h"
 #include "engine/framework/text/chunking.h"
+#include "engine/framework/text/language.h"
 
 
 #include <algorithm>
@@ -222,7 +224,7 @@ VieNeuTTSGenerationOptions generation_options_from_request(
     options.max_new_tokens = config.max_new_tokens;
     if (const auto value = runtime::parse_int_option(request.options, {"max_tokens"})) {
         if (*value <= 0) {
-            throw std::runtime_error("VieNeu-TTS TTS max_tokens must be positive");
+            throw runtime::InvalidRequestError("VieNeu-TTS TTS max_tokens must be positive");
         }
         options.max_new_tokens = *value;
     }
@@ -452,6 +454,9 @@ VieNeuTTSSession::VieNeuTTSSession(
         speech_decoder_weight_storage_type_ = engine::assets::parse_tensor_storage_type(it->second);
         validate_matmul_weight_storage(speech_decoder_weight_storage_type_, "vieneu_v3_turbo.speech_decoder_weight_type");
     }
+    if (const auto it = options.options.find("vieneu_v3_turbo.code_predictor_backend"); it != options.options.end()) {
+        code_predictor_backend_ = parse_code_predictor_backend(it->second);
+    }
     for (const auto & [key, _] : options.options) {
         if (key.rfind("vieneu_v3_turbo.", 0) == 0 &&
             key != "vieneu_v3_turbo.g2p_dict" &&
@@ -469,6 +474,7 @@ VieNeuTTSSession::VieNeuTTSSession(
             key != "vieneu_v3_turbo.talker_weight_type" &&
             key != "vieneu_v3_turbo.speech_encoder_weight_type" &&
             key != "vieneu_v3_turbo.speech_decoder_weight_type" &&
+            key != "vieneu_v3_turbo.code_predictor_backend" &&
             key != "vieneu_v3_turbo.voice_prompt_cache_slots" &&
             key != "vieneu_v3_turbo.mem_saver") {
             throw std::runtime_error("unknown VieNeu-TTS TTS session option: " + key);
@@ -482,7 +488,8 @@ VieNeuTTSSession::VieNeuTTSSession(
         talker_graph_arena_bytes_,
         talker_constant_context_bytes_,
         code_predictor_constant_context_bytes_,
-        talker_weight_storage_type_);
+        talker_weight_storage_type_,
+        code_predictor_backend_);
     // Two different ceilings: `max_new_tokens` is what a request gets by default
     // (300 frames, the Python engine's `max_new_frames`), while the session can
     // serve anything the backbone has positions for — the KV cache grows on
@@ -589,7 +596,7 @@ runtime::TaskResult VieNeuTTSSession::synthesize(const runtime::TaskRequest & re
     if (const auto encode_only = runtime::find_option(request.options, {"encode_reference_only"});
         encode_only.has_value() && runtime::parse_bool_option(*encode_only, "encode_reference_only")) {
         if (streaming) {
-            throw std::runtime_error("VieNeu-TTS encode_reference_only is only supported in offline mode");
+            throw runtime::InvalidRequestError("VieNeu-TTS encode_reference_only is only supported in offline mode");
         }
         const auto voice_clone = make_voice_clone_input(request);
         if (!voice_clone.has_value() || voice_clone->reference_audio.samples.empty()) {
@@ -914,9 +921,13 @@ VieNeuTTSRequest VieNeuTTSSession::make_request(const runtime::TaskRequest & req
     if (!request.text_input.has_value()) {
         throw std::runtime_error("VieNeu-TTS TTS requires text input");
     }
+    const auto language = text::language_key(request.text_input->language);
+    if (!language.empty() && language != "auto" && language != "en" && language != "vi") {
+        throw runtime::InvalidRequestError("VieNeu-TTS unsupported language: " + request.text_input->language);
+    }
+    // VieNeu encodes pronunciation in the phonemes. Both languages use the default Auto codec prompt.
     VieNeuTTSRequest out;
     out.text = request.text_input->text;
-    out.language = !request.text_input->language.empty() ? request.text_input->language : "Auto";
     out.generation = generation_options_from_request(request, assets_->config);
     out.voice_clone = make_voice_clone_input(request);
     return out;
@@ -976,11 +987,11 @@ std::optional<Qwen3VoiceCloneInput> VieNeuTTSSession::make_voice_clone_input(
                         vals.push_back(std::stof(token));
                     }
                 } catch (const std::exception & e) {
-                    throw std::runtime_error("Failed to parse float value '" + token + "' in speaker_embedding option: " + e.what());
+                    throw runtime::InvalidRequestError("Failed to parse float value '" + token + "' in speaker_embedding option: " + e.what());
                 }
             }
             if (vals.size() != 192) {
-                throw std::runtime_error("speaker_embedding option must contain exactly 192 comma-separated float values, but got " + std::to_string(vals.size()));
+                throw runtime::InvalidRequestError("speaker_embedding option must contain exactly 192 comma-separated float values, but got " + std::to_string(vals.size()));
             }
             voice_clone.speaker_embedding = vals;
         }
@@ -999,7 +1010,7 @@ std::optional<Qwen3VoiceCloneInput> VieNeuTTSSession::make_voice_clone_input(
                 "speaker embedding alone");
         }
         if (x_vector_only && !voice_clone.speaker_embedding.has_value()) {
-            throw std::runtime_error(
+            throw runtime::InvalidRequestError(
                 "VieNeu-TTS x_vector_only_mode needs speaker_embedding_file or speaker_embedding");
         }
         voice_clone.mode = x_vector_only

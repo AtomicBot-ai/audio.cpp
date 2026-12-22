@@ -42,6 +42,24 @@ stateless resampler independently on each streaming chunk: it loses boundary
 state. This strict streaming API requires SOXR; it does not expose the stateless
 fallback wrappers' behavior.
 
+### Time stretching and duration fitting
+
+[Header](../../include/engine/framework/audio/time_stretch.h).
+
+| API | Use and result |
+|---|---|
+| `time_stretch_wsola_mono(samples,sample_rate,target_samples,options)` | Fit mono samples to an exact sample count; shorter targets use pitch-preserving WSOLA compression, longer targets append trailing silence |
+
+`WsolaTimeStretchOptions` configures `frame_seconds` (default 0.03),
+`search_seconds` (default 0.01), `max_analysis_hop_fraction` (default 0.85)
+and `max_compression_ratio` (default 4.0). Compression reuses original waveform
+frames instead of resampling, so pitch is preserved. A target whose compression
+ratio exceeds `max_compression_ratio` is rejected with an error rather than
+falling back to linear resampling, which would change pitch; the caller decides
+whether to request a longer target or surface the error. Tiny inputs or targets
+that cannot host a valid WSOLA frame schedule also error. Matching input and
+target lengths returns the input unchanged.
+
 ### Text and audio chunking
 
 [Text chunking](../../include/engine/framework/text/chunking.h) splits by UTF-8
@@ -84,6 +102,30 @@ metadata, `append_chunk_word_timestamps()` has source/keep-span overloads and
 explicit source/timestamp sample rates. `append_chunk_speech_metadata()` handles
 speech metadata under the same retained-region contract. Context removal must use
 the correct source and timestamp clocks, especially after resampling.
+
+### Hugging Face Unigram tokenizer
+
+[HuggingFaceUnigramTokenizer](../../include/engine/framework/tokenizers/hf_unigram.h)
+encodes text with the Unigram model of a `tokenizer.json` exactly as Hugging Face
+`tokenizers` does with `add_special_tokens=False`: added tokens are cut out of
+the raw text first (leftmost, then longest), the rest goes through the Metaspace
+pre-tokenizer and the Unigram lattice, including its tie-breaking, unknown-run
+fusion and byte fallback. It does not apply the post-processor: BOS/EOS framing
+and padding stay with the caller. Configurations it cannot reproduce (a
+normalizer, another pre-tokenizer, `lstrip`/`rstrip`/`single_word`/`normalized`
+added tokens)
+are rejected at construction, not approximated.
+
+### Torch CPU normal noise
+
+[generate_torch_cpu_randn](../../include/engine/framework/sampling/torch_cpu_random.h)
+reproduces `torch.randn` on a seeded CPU generator in float32 bit for bit, as
+x86-64 torch draws it with its AVX2 kernel (AVX2 and AVX-512 hosts). Use it when
+a reference draws initial noise on the CPU; [torch_random.h](../../include/engine/framework/sampling/torch_random.h)
+reproduces the CUDA generator, which gives different values for the same seed.
+Below 16 values torch takes a scalar path that this does not reproduce, so such
+counts are rejected. Its source is built without floating-point contraction on
+GCC and Clang; keep it that way.
 
 ### Cache slots and runtime caches
 
@@ -179,9 +221,19 @@ the value; it does not invent backend synchronization or state migration.
 
 ## Callers and validation
 
-See [text chunking tests](../../tests/unittests/test_text_chunking.cpp) and
-[audio chunking tests](../../tests/unittests/test_audio_chunking.cpp). Cache-slot
+See [text chunking tests](../../tests/unittests/test_text_chunking.cpp),
+[audio chunking tests](../../tests/unittests/test_audio_chunking.cpp) and
+[time-stretch tests](../../tests/unittests/test_audio_time_stretch.cpp).
+The time-stretch checks cover exact output length, padding, pitch preservation
+and rejection above the compression limit; [Drama 3](../models/fish_drama3.md#exact-duration-without-truncating-speech)
+uses the helper for `duration_sec` output fitting. Cache-slot
 implementation is header-only and its recency/eviction logic is visible beside
 the API. Validate chunk tails, non-aligned lengths, context clipping and clock
 conversion separately from model inference. Resampling quality requires an
 independent algorithm reference, not a cache-hit versus cache-miss comparison.
+
+The [Unigram tokenizer tests](../../tests/unittests/test_hf_unigram_tokenizer.cpp)
+compare token ids with `tokenizers`, using synthetic `tokenizer.json` files from
+[their generator](../../tests/unittests/hf_unigram_tokenizer_reference.py).
+The [torch CPU noise tests](../../tests/unittests/test_torch_cpu_random.cpp) check
+values and checksums from [torch](../../tests/unittests/torch_cpu_randn_reference.py).

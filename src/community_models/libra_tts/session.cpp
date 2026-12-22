@@ -1,4 +1,6 @@
 #include "engine/community_models/libra_tts/loader.h"
+#include "engine/framework/runtime/language.h"
+#include "engine/framework/text/language.h"
 
 #include "codec.h"
 #include "english_pronunciation.h"
@@ -6,6 +8,7 @@
 #include "talker.h"
 
 #include "engine/framework/io/text.h"
+#include "engine/framework/text/codepoints.h"
 #include "engine/framework/runtime/errors.h"
 #include "engine/framework/runtime/options.h"
 #include "engine/framework/runtime/session_base.h"
@@ -13,19 +16,18 @@
 #include "engine/framework/runtime/streaming_audio.h"
 #include "engine/framework/runtime/streaming_tts_session.h"
 #include "engine/framework/text/chunking.h"
+#include "engine/framework/text/preparation.h"
 #include "engine/framework/tokenizers/llama_bpe.h"
 #include "engine/framework/tokenizers/tekken_pre_tokenizer.h"
 
-#include "unicode.h"
-
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <fstream>
 #include <limits>
 #include <set>
 
 namespace engine::community_models::libra_tts {
+namespace prep = engine::text::normalization;
 namespace {
 
 using io::json::Value;
@@ -48,7 +50,7 @@ struct ModelAssets {
     std::shared_ptr<const tokenizers::LlamaBpeTokenizer> tokenizer;
     std::unordered_map<std::string, Language> languages;
     std::unordered_map<std::string, int32_t> voices;
-    std::unordered_map<std::string, std::string> language_names;
+    text::LanguageInventory language_names;
     std::unordered_map<std::string, std::string> styles;
     std::unordered_map<std::string, std::string> paces;
     std::set<int32_t> chinese_rare;
@@ -141,7 +143,7 @@ std::shared_ptr<const ModelAssets> load_assets(const std::filesystem::path & pat
         const auto cps = lang.require("chars_per_second").as_f32();
         if (!std::isfinite(cps) || cps <= 0) throw std::runtime_error("Invalid Libra-TTS language speed");
         m->languages.emplace(key, Language{token_id(lang.require("id")), cps});
-        m->language_names.emplace(lang.require("name").as_string(), key);
+        m->language_names.add(key, lang.require("name").as_string());
     }
     for (const auto & voice : config.require("voices").as_array())
         m->voices.emplace(voice.require("name").as_string(), token_id(voice.require("id")));
@@ -185,33 +187,21 @@ std::shared_ptr<const ModelAssets> load_assets(const std::filesystem::path & pat
     return m;
 }
 
-bool han(uint32_t c) { return (c >= 0x3400 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || c == 0x3005; }
-
 std::string detect_language(const std::vector<uint32_t> & chars) {
-    const auto in = [&](uint32_t lo, uint32_t hi) {
-        return std::any_of(chars.begin(), chars.end(), [=](uint32_t c) { return c >= lo && c <= hi; });
+    const auto in = [&](text::CodepointRange range) {
+        return std::any_of(chars.begin(), chars.end(), [range](uint32_t c) { return range.contains(c); });
     };
-    if (in(0x3040, 0x30ff) || in(0x31f0, 0x31ff)) return "ja";
-    if (in(0xac00, 0xd7af) || in(0x1100, 0x11ff)) return "ko";
-    if (std::any_of(chars.begin(), chars.end(), han)) return "zh";
-    if (in(0x0900, 0x097f)) return "hi";
-    if (in(0x0a00, 0x0a7f)) return "pa";
-    if (in(0x0980, 0x09ff)) return "bn";
+    if (in(text::kana) || in(text::katakana_phonetic_extensions_block)) return "ja";
+    if (in(text::hangul_syllables_block) || in(text::hangul_jamo_block)) return "ko";
+    if (std::any_of(chars.begin(), chars.end(), is_han)) return "zh";
+    if (in(text::devanagari_block)) return "hi";
+    if (in(text::gurmukhi_block)) return "pa";
+    if (in(text::bengali_block)) return "bn";
     constexpr std::u32string_view urdu = U"\u0679\u0688\u0691\u06ba\u06d2\u06d3\u06c1\u06be";
     if (std::any_of(chars.begin(), chars.end(), [&](uint32_t c) { return urdu.find(c) != urdu.npos; })) return "ur";
-    if (in(0x0600, 0x06ff)) return "ar";
-    if (in(0x0400, 0x04ff)) return "ru";
+    if (in(text::arabic_block)) return "ar";
+    if (in(text::cyrillic_block)) return "ru";
     return "en";
-}
-
-std::string normalize_nfc(const std::string & text) {
-    utf8proc_uint8_t * output = nullptr;
-    const auto size = utf8proc_map(reinterpret_cast<const utf8proc_uint8_t *>(text.data()),
-        static_cast<utf8proc_ssize_t>(text.size()), &output,
-        static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_COMPOSE));
-    const std::unique_ptr<utf8proc_uint8_t, decltype(&std::free)> normalized(output, &std::free);
-    if (size < 0) throw runtime::InvalidRequestError("Libra-TTS text normalization: " + std::string(utf8proc_errmsg(size)));
-    return std::string(reinterpret_cast<const char *>(normalized.get()), static_cast<size_t>(size));
 }
 
 Prompt build_prompt(const ModelAssets & m, const std::string & text, const std::string & lang,
@@ -237,10 +227,13 @@ Prompt build_prompt(const ModelAssets & m, const std::string & text, const std::
     const auto end = tokens.end() - tail.size();
     for (auto at = begin; at != end; ++at) {
         if (lang == "zh" && m.chinese_rare.count(*at)) {
-            const auto pieces = unicode_cpts_from_utf8(m.tokenizer->decode({*at}));
-            if (pieces.size() > 1 && std::all_of(pieces.begin(), pieces.end(), han)) {
-                for (const auto cp : pieces) {
-                    const auto ids = m.tokenizer->encode(unicode_cpt_to_utf8(cp), false);
+            // Like upstream ByteLevel decoding, a partial character disqualifies the token from splitting.
+            const auto token = text::repair_utf8(m.tokenizer->decode({*at}));
+            const auto pieces = text::codepoint_spans(token);
+            if (pieces.size() > 1 && std::all_of(pieces.begin(), pieces.end(),
+                    [](const auto & piece) { return is_han(piece.codepoint); })) {
+                for (const auto & piece : pieces) {
+                    const auto ids = m.tokenizer->encode(std::string(piece.text), false);
                     prompt.text.insert(prompt.text.end(), ids.begin(), ids.end());
                 }
                 continue;
@@ -385,10 +378,10 @@ private:
         const auto speaker = m.voices.find(voice_name);
         if (speaker == m.voices.end()) throw runtime::InvalidRequestError("Unknown Libra-TTS voice " + voice_name);
 
-        auto language = runtime::find_option(request.options, {"language"}).value_or(request.text_input->language);
-        if (voice && voice->style && voice->style->language) language = *voice->style->language;
-        language = engine::io::lowercase_ascii(std::move(language));
-        if (const auto found = m.language_names.find(language); found != m.language_names.end()) language = found->second;
+        const auto hint = runtime::voice_language(voice).value_or(
+            runtime::find_option(request.options, {"language"}).value_or(request.text_input->language));
+        const auto key = io::lowercase_ascii(hint);
+        const auto language = m.language_names.find(key).value_or(key);
         const bool detect = language.empty() || language == "auto";
         if (!detect && !m.languages.count(language)) throw runtime::InvalidRequestError("Unknown Libra-TTS language " + language);
 
@@ -435,12 +428,18 @@ private:
         const auto mode = text::parse_text_chunk_mode_override(request.options).value_or(text::TextChunkMode::TagAware);
         const auto budget = chunk_size.value_or(detect ? 120 :
             static_cast<int64_t>(std::clamp(m.languages.at(language).characters_per_second * 20, 20.0F, 300.0F)));
-        const auto chunks = text::split_text_chunks(normalize_nfc(request.text_input->text), budget, mode);
+        std::string prepared;
+        try {
+            prepared = prep::prepare_text(request.text_input->text, {prep::UnicodeForm::NFC, prep::Whitespace::Preserve});
+        } catch (const std::invalid_argument & error) {
+            throw runtime::InvalidRequestError("Libra-TTS " + std::string(error.what()));
+        }
+        const auto chunks = text::split_text_chunks(prepared, budget, mode);
         runtime::AudioBuffer audio{kSampleRate, 1, {}};
         const runtime::StreamEventCallback sink = streaming ? stream_event_sink() : runtime::StreamEventCallback{};
         size_t index = 0;
         for (const auto & text : chunks) {
-            const auto chars = unicode_cpts_from_utf8(text);
+            const auto chars = text::decode_codepoints(text);
             const auto lg = detect ? detect_language(chars) : language;
             if (!m.languages.count(lg)) throw runtime::InvalidRequestError("Libra-TTS checkpoint lacks detected language " + lg);
             const auto & lang = m.languages.at(lg);
