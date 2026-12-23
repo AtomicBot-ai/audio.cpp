@@ -492,6 +492,7 @@ jobs:
         shell: bash
         run: bash _atomic/atomic/ci/apply-patches.sh
       - name: ccache
+        continue-on-error: true
         uses: ggml-org/ccache-action@v1.2.21
         with:
           key: release-atomic-${{ matrix.id }}
@@ -547,14 +548,16 @@ jobs:
             '-DCMAKE_C_COMPILER=cl.exe', '-DCMAKE_CXX_COMPILER=cl.exe',
             '-DCMAKE_C_FLAGS=/utf-8', '-DCMAKE_CXX_FLAGS=/utf-8 /EHsc',
             '-DCMAKE_POLICY_DEFAULT_CMP0091=NEW', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL',
-            '-DENGINE_ENABLE_CPU_ALL_VARIANTS=ON', '-DENGINE_ENABLE_METAL=OFF',
-            '-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
+            '-DENGINE_ENABLE_CPU_ALL_VARIANTS=ON', '-DENGINE_ENABLE_METAL=OFF')
           $openmp = @('-DENGINE_ENABLE_OPENMP=ON', '-DGGML_OPENMP=ON',
                       '-DOpenMP_C_FLAGS=/openmp:experimental', '-DOpenMP_CXX_FLAGS=/openmp:experimental')
           $cuda = @('-DENGINE_ENABLE_OPENMP=OFF', '-DGGML_OPENMP=OFF', '-DENGINE_ENABLE_VULKAN=OFF',
                     '-DENGINE_ENABLE_CUDA=ON', '-DENGINE_ENABLE_CUDA_GRAPHS=ON', '-DGGML_CUDA_NCCL=OFF',
-                    "-DCUDAToolkit_ROOT=$env:CUDA_PATH", '-DCMAKE_CUDA_FLAGS=-Xcompiler=/utf-8 -compress-mode=size',
-                    '-DCMAKE_CUDA_COMPILER_LAUNCHER=ccache')
+                    "-DCUDAToolkit_ROOT=$env:CUDA_PATH", '-DCMAKE_CUDA_FLAGS=-Xcompiler=/utf-8 -compress-mode=size')
+          if (Get-Command ccache.exe -ErrorAction SilentlyContinue) {
+            $common += @('-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
+            $cuda += '-DCMAKE_CUDA_COMPILER_LAUNCHER=ccache'
+          }
           # @(...): a one-element result would otherwise unroll to a string, and splatting a string
           # passes it character by character.
           $extra = @(switch ($env:VARIANT) {
@@ -743,6 +746,7 @@ jobs:
         shell: bash
         run: bash _atomic/atomic/ci/apply-patches.sh
       - name: ccache
+        continue-on-error: true
         uses: ggml-org/ccache-action@v1.2.21
         with:
           key: release-atomic-win-cuda13-arm64
@@ -766,13 +770,14 @@ jobs:
         shell: cmd
         run: |
           call "%VS_VCVARS%" amd64_arm64 || exit /b 1
-          cmake -S external/ggml -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+          set CCACHE_ARGS=
+          where ccache.exe >nul 2>nul && set CCACHE_ARGS=-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
+          cmake -S external/ggml -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release %CCACHE_ARGS% ^
             -DCMAKE_TOOLCHAIN_FILE=%GITHUB_WORKSPACE%/_atomic/atomic/cmake/arm64-windows-msvc-cuda.cmake ^
             -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU=OFF -DGGML_NATIVE=OFF ^
             -DGGML_CUDA=ON -DGGML_CUDA_GRAPHS=ON -DGGML_CUDA_NCCL=OFF ^
             -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF -DGGML_CCACHE=OFF ^
             -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL ^
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache ^
             "-DCMAKE_CUDA_ARCHITECTURES=%CUDA_ARCHS_CUDA13_ARM64%" || exit /b 1
           cmake --build build-cuda --target ggml-cuda -j %NUMBER_OF_PROCESSORS% || exit /b 1
 
