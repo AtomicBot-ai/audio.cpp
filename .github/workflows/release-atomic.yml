@@ -242,16 +242,17 @@ jobs:
 
   # ----------------------------------------------------------------------------------- macOS
   # One universal binary, statically linked (no GGML_BACKEND_DL): Metal and the CPU backend are
-  # inside. macos-26 for the Xcode 26 SDK upstream builds with (Metal tensor API on M5).
+  # inside. Select Xcode 26 explicitly for the Metal tensor API on M5.
   # With static_espeak, eSpeak-ng is an ExternalProject that is only given the compiler, so
   # CMAKE_OSX_ARCHITECTURES and MACOSX_DEPLOYMENT_TARGET go in through the environment, which every
   # nested CMake reads; without them its library is arm64 only and the x86_64 slice does not link.
   macos-arm64:
     needs: [prepare, patches]
     if: contains(needs.prepare.outputs.selected, ',macos-arm64,')
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 120
     env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Clone upstream tag
@@ -938,7 +939,7 @@ jobs:
   # The runner's GPU is an "Apple Paravirtual device" on which ggml's Metal kernels crash (the
   # stable-diffusion.cpp fork's experience): the archive and the server run on the CPU here,
   # --version must still list metal, and Metal is checked on real Apple Silicon.
-  # macos-15 runs what macos-26 built (deployment target 13.3).
+  # Run the universal build on macOS 15 (deployment target 13.3).
   smoke-macos:
     needs: [prepare, macos-arm64]
     if: always() && needs.macos-arm64.result == 'success'
