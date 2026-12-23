@@ -98,7 +98,7 @@ Each entry's `configured` is `true` for an id the server config defines and
 Each entry includes `device`, the effective backend device index after applying
 an optional per-model override to the server default.
 
-Two opt-in query flags add to each entry:
+Four independent query flags add fields to each entry.
 
 - `include_session_options=true` echoes the model's configured `session_options`.
 - `include_params=true` adds `params`: the request options the model's spec
@@ -106,9 +106,16 @@ Two opt-in query flags add to each entry:
   `required`, `description`, and `default`/`min`/`max` where given). An enum row
   that names a `preset` also carries the preset's `values`. A model whose spec
   declares no request options returns `"params": []`.
+- `include_session_params=true` adds `session_params` from `options.session`
+  with the same metadata and preset expansion. If none are declared, the
+  server returns `"session_params": []`.
+- `include_spec=true` adds the complete resolved model spec as `spec` when available.
+  This uses the same spec as `params` and `session_params` and preserves preset
+  references without expanding them. The entry's `task` and `mode` still describe
+  the configured session.
 
 ```bash
-curl 'http://127.0.0.1:8080/v1/models?include_params=true'
+curl 'http://127.0.0.1:8080/v1/models?include_spec=true'
 ```
 
 The list describes options; it does not validate them. Requests are still checked
@@ -120,6 +127,8 @@ per model as before.
 |---|---|---|---|---|
 | `include_session_options` | query | No | string | Set true or 1 to include configured session options. Values: `["true", "1"]`. |
 | `include_params` | query | No | string | Set true or 1 to include declared request option metadata. Values: `["true", "1"]`. |
+| `include_session_params` | query | No | string | Set true or 1 to include declared session option metadata. Values: `["true", "1"]`. |
+| `include_spec` | query | No | string | Set true or 1 to include the complete resolved model spec when available. Values: `["true", "1"]`. |
 
 ### Responses
 
@@ -481,7 +490,7 @@ curl http://127.0.0.1:8080/v1/audio/transcriptions/details \
 
 Spans are sample offsets rather than seconds because that is what the models report; `sample_rate` is what converts them, which is why it only appears alongside them.
 
-Model request options go in a JSON body's `options` object; a multipart `options` field is read only with `stream=true` ([below](#streaming-details)).
+Model request options go in a JSON body's `options` object or a multipart `options` form field (a JSON object, e.g. `-F 'options={"return_timestamps":true}'`), in both streaming and non-streaming modes.
 
 ### Streaming details
 
@@ -529,8 +538,8 @@ support them while streaming refuses the option. Request options:
   `error` event if it checks its options, and otherwise ignores it: Kroko ends phrases with `enable_endpoint` and its
   own `rule1/2/3_*` options (e.g. `rule2_min_trailing_silence_sec`) instead.
 - `options`: model request options as a JSON object (form field; in a JSON body the existing `options` object), e.g.
-  `-F 'options={"return_timestamps":"true"}'`. A form field that is not a JSON object is refused with 400. Without
-  `stream=true` the form field is ignored, as before; a JSON body's `options` apply on both.
+  `-F 'options={"return_timestamps":"true"}'`. A form field that is not a JSON object is refused with 400. Applies on both
+  streaming and non-streaming `/v1/audio/transcriptions/details` requests.
 
 ```bash
 curl -N http://127.0.0.1:8080/v1/audio/transcriptions/details -F model=gigaam-v4-stream -F stream=true \
@@ -586,7 +595,7 @@ Schema: [TranscriptionDetailsMultipart](#schema-transcriptiondetailsmultipart). 
 | `text` | string | No | Alias for prompt; the last matching multipart field wins. |
 | `stream` | string | No | Accepted literals: true, True, 1, false, False, 0. Default: `"false"`. |
 | `busy_timeout_ms` | string | No | Nonnegative integer. |
-| `options` | string | No | JSON-encoded model request options object, read only on a details stream. Malformed/non-object JSON is rejected with 400. seed=-1 is resolved before model parsing. |
+| `options` | string | No | JSON-encoded model request options object, read on both streaming and non-streaming /v1/audio/transcriptions/details requests. Malformed/non-object JSON is rejected with 400. seed=-1 is resolved before model parsing. |
 | `chunking_strategy` | string | No | JSON-encoded chunking strategy, read only on a details stream; malformed or unsupported values are rejected with 400. |
 
 ### Responses
@@ -2273,6 +2282,8 @@ Type: object.
 | `path` | string | Yes | Server-local model path. |
 | `session_options` | object | No |  |
 | `params` | array of object | No |  |
+| `session_params` | [params](#schema-params) | No |  |
+| `spec` | object | No |  |
 
 <a id="schema-health"></a>
 
@@ -2687,7 +2698,7 @@ Type: [TranscriptionRequest](#schema-transcriptionrequest) + object.
 
 ### TranscriptionDetailsMultipart
 
-Additional form fields apply only with stream=true. Without streaming, options and chunking_strategy remain ignored, including malformed values.
+Multipart details request. The options form field applies in both streaming and non-streaming modes; chunking_strategy applies only with stream=true and is ignored without streaming.
 
 Type: [TranscriptionMultipart](#schema-transcriptionmultipart) + object.
 
@@ -2700,7 +2711,7 @@ Type: [TranscriptionMultipart](#schema-transcriptionmultipart) + object.
 | `text` | string | No | Alias for prompt; the last matching multipart field wins. |
 | `stream` | string | No | Accepted literals: true, True, 1, false, False, 0. Default: `"false"`. |
 | `busy_timeout_ms` | string | No | Nonnegative integer. |
-| `options` | string | No | JSON-encoded model request options object, read only on a details stream. Malformed/non-object JSON is rejected with 400. seed=-1 is resolved before model parsing. |
+| `options` | string | No | JSON-encoded model request options object, read on both streaming and non-streaming /v1/audio/transcriptions/details requests. Malformed/non-object JSON is rejected with 400. seed=-1 is resolved before model parsing. |
 | `chunking_strategy` | string | No | JSON-encoded chunking strategy, read only on a details stream; malformed or unsupported values are rejected with 400. |
 
 <a id="schema-streamword"></a>

@@ -1,8 +1,8 @@
 #include "english_pronunciation.h"
 
 #include "engine/framework/io/text.h"
-#include "engine/framework/text/unicode_normalization.h"
-#include "unicode.h"
+#include "engine/framework/text/preparation.h"
+#include "engine/framework/text/codepoints.h"
 
 #include <utf8proc.h>
 
@@ -11,6 +11,7 @@
 #include <vector>
 
 namespace engine::community_models::libra_tts {
+namespace prep = engine::text::normalization;
 namespace {
 
 // The checkpoint expects the slash-delimited IPA hints used by its Python frontend.
@@ -35,37 +36,39 @@ struct Word {
     size_t end;
 };
 
-bool letter(uint32_t cp) {
-    const auto category = utf8proc_category(cp);
-    return category >= UTF8PROC_CATEGORY_LU && category <= UTF8PROC_CATEGORY_LO;
-}
+struct WordSpans {
+    std::vector<Word> words;
+    size_t letters = 0;
+    size_t uppercase = 0;
+};
 
-std::vector<Word> words(std::string_view input) {
-    const auto cps = unicode_cpts_from_utf8(std::string(input));
-    std::vector<Word> result;
-    size_t offset = 0;
+WordSpans scan_words(std::string_view input) {
+    const auto chars = text::codepoint_spans(input);
+    WordSpans result;
     bool in_word = false;
-    for (size_t i = 0; i < cps.size(); ++i) {
-        const size_t next = offset + unicode_cpt_to_utf8(cps[i]).size();
-        const bool apostrophe = cps[i] == '\'' || cps[i] == 0x2019;
-        const bool continues = letter(cps[i]) || (in_word && apostrophe && i + 1 < cps.size() && letter(cps[i + 1]));
+    for (size_t i = 0; i < chars.size(); ++i) {
+        const auto & ch = chars[i];
+        const bool letter = text::is_unicode_letter(ch.codepoint);
+        result.letters += letter;
+        result.uppercase += utf8proc_isupper(ch.codepoint) != 0;
+        const bool apostrophe = ch.codepoint == U'\'' || ch.codepoint == 0x2019;
+        const bool continues = letter || (in_word && apostrophe && i + 1 < chars.size() &&
+                                          text::is_unicode_letter(chars[i + 1].codepoint));
         if (continues) {
-            if (!in_word) result.push_back({offset, next});
-            else result.back().end = next;
+            if (!in_word) result.words.push_back({ch.start, ch.end});
+            else result.words.back().end = ch.end;
         }
         in_word = continues;
-        offset = next;
     }
     return result;
 }
 
 std::string fold(std::string_view word) {
-    std::string result;
-    for (auto cp : text::normalize_nfkd_codepoints(unicode_cpts_from_utf8(std::string(word)))) {
-        if (cp == 0x2019) cp = '\'';
-        if (cp < 128) result += static_cast<char>(cp >= 'A' && cp <= 'Z' ? cp + 32 : cp);
-    }
-    return result;
+    // Fold dictionary keys only. Exact matches and acronyms need the original spelling.
+    auto key = prep::prepare_text(word, {prep::UnicodeForm::NFKD, prep::Whitespace::Preserve,
+                                         prep::LetterCase::Lower, prep::Quotes::Ascii});
+    key.erase(std::remove_if(key.begin(), key.end(), [](unsigned char byte) { return byte >= 128; }), key.end());
+    return key;
 }
 
 std::string ipa_hint(std::string arpa, const std::vector<std::string> & gaps, bool possessive) {
@@ -130,7 +133,7 @@ void EnglishPronunciation::load(std::string_view lexicon, std::string_view acron
         std::string name, arpa, match;
         if (!std::getline(fields, name, '\t') || !std::getline(fields, arpa, '\t') ||
             !std::getline(fields, match, '\t')) continue;
-        const auto tokens = words(name);
+        const auto tokens = scan_words(name).words;
         if (tokens.empty()) continue;
         const bool exact = io::trim_ascii_whitespace(match) == "exact";
         std::string key = exact ? "=" : "";
@@ -163,13 +166,9 @@ void EnglishPronunciation::load(std::string_view lexicon, std::string_view acron
 std::string EnglishPronunciation::apply(std::string_view input) const {
     if (entries_.empty() && acronyms_.empty()) return std::string(input);
     const auto apply_segment = [&](std::string_view segment) {
-        const auto tokens = words(segment);
+        const auto [tokens, letter_count, upper_count] = scan_words(segment);
         std::string result;
-        size_t last = 0, letter_count = 0, upper_count = 0;
-        for (auto cp : unicode_cpts_from_utf8(std::string(segment))) {
-            letter_count += letter(cp);
-            upper_count += utf8proc_isupper(cp) != 0;
-        }
+        size_t last = 0;
         for (size_t i = 0; i < tokens.size();) {
             std::string replacement;
             size_t matched = 0;

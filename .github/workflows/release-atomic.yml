@@ -249,7 +249,7 @@ jobs:
   macos-arm64:
     needs: [prepare, patches]
     if: contains(needs.prepare.outputs.selected, ',macos-arm64,')
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 120
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -267,9 +267,13 @@ jobs:
       - name: Apply Atomic patches
         run: bash _atomic/atomic/ci/apply-patches.sh
       - name: ccache
-        uses: ggml-org/ccache-action@v1.2.21
+        id: mac_cache
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ggml-org/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
-          key: release-atomic-macos-arm64
+          install: binary
+          key: release-atomic-macos-universal-${{ runner.arch }}
           max-size: 1G
           evict-old-files: job
 
@@ -281,13 +285,15 @@ jobs:
         run: |
           set -euo pipefail
           read -r -a common <<< "$COMMON_CMAKE_ARGS"
+          if [ "${{ steps.mac_cache.outcome }}" = success ] && command -v ccache >/dev/null; then
+            common+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+          fi
           cmake -S . -B build "${common[@]}" \
             -DAUDIOCPP_VERSION="$VERSION" -DAUDIOCPP_STATIC_ESPEAK="$STATIC_ESPEAK" \
             -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 \
             -DCMAKE_INSTALL_RPATH=@loader_path -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
             -DENGINE_ENABLE_METAL=ON -DENGINE_ENABLE_CUDA=OFF -DENGINE_ENABLE_VULKAN=OFF \
-            -DENGINE_ENABLE_OPENMP=OFF -DGGML_OPENMP=OFF \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            -DENGINE_ENABLE_OPENMP=OFF -DGGML_OPENMP=OFF
           cmake --build build --config Release -j "$(sysctl -n hw.ncpu)" --target audiocpp_server audiocpp_cli
 
       - name: Package and verify
@@ -492,7 +498,8 @@ jobs:
         shell: bash
         run: bash _atomic/atomic/ci/apply-patches.sh
       - name: ccache
-        uses: ggml-org/ccache-action@v1.2.21
+        continue-on-error: true
+        uses: ggml-org/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: release-atomic-${{ matrix.id }}
           max-size: ${{ startsWith(matrix.variant, 'cuda') && '2G' || '1G' }}
@@ -547,14 +554,16 @@ jobs:
             '-DCMAKE_C_COMPILER=cl.exe', '-DCMAKE_CXX_COMPILER=cl.exe',
             '-DCMAKE_C_FLAGS=/utf-8', '-DCMAKE_CXX_FLAGS=/utf-8 /EHsc',
             '-DCMAKE_POLICY_DEFAULT_CMP0091=NEW', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL',
-            '-DENGINE_ENABLE_CPU_ALL_VARIANTS=ON', '-DENGINE_ENABLE_METAL=OFF',
-            '-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
+            '-DENGINE_ENABLE_CPU_ALL_VARIANTS=ON', '-DENGINE_ENABLE_METAL=OFF')
           $openmp = @('-DENGINE_ENABLE_OPENMP=ON', '-DGGML_OPENMP=ON',
                       '-DOpenMP_C_FLAGS=/openmp:experimental', '-DOpenMP_CXX_FLAGS=/openmp:experimental')
           $cuda = @('-DENGINE_ENABLE_OPENMP=OFF', '-DGGML_OPENMP=OFF', '-DENGINE_ENABLE_VULKAN=OFF',
                     '-DENGINE_ENABLE_CUDA=ON', '-DENGINE_ENABLE_CUDA_GRAPHS=ON', '-DGGML_CUDA_NCCL=OFF',
-                    "-DCUDAToolkit_ROOT=$env:CUDA_PATH", '-DCMAKE_CUDA_FLAGS=-Xcompiler=/utf-8 -compress-mode=size',
-                    '-DCMAKE_CUDA_COMPILER_LAUNCHER=ccache')
+                    "-DCUDAToolkit_ROOT=$env:CUDA_PATH", '-DCMAKE_CUDA_FLAGS=-Xcompiler=/utf-8 -compress-mode=size')
+          if (Get-Command ccache.exe -ErrorAction SilentlyContinue) {
+            $common += @('-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
+            $cuda += '-DCMAKE_CUDA_COMPILER_LAUNCHER=ccache'
+          }
           # @(...): a one-element result would otherwise unroll to a string, and splatting a string
           # passes it character by character.
           $extra = @(switch ($env:VARIANT) {
@@ -637,7 +646,7 @@ jobs:
       # so the Build step uses ccache only if this step put it on PATH.
       - name: ccache
         continue-on-error: true
-        uses: ggml-org/ccache-action@v1.2.21
+        uses: ggml-org/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: release-atomic-win-cpu-arm64
           max-size: 1G
@@ -743,7 +752,8 @@ jobs:
         shell: bash
         run: bash _atomic/atomic/ci/apply-patches.sh
       - name: ccache
-        uses: ggml-org/ccache-action@v1.2.21
+        continue-on-error: true
+        uses: ggml-org/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: release-atomic-win-cuda13-arm64
           max-size: 2G
@@ -766,13 +776,14 @@ jobs:
         shell: cmd
         run: |
           call "%VS_VCVARS%" amd64_arm64 || exit /b 1
-          cmake -S external/ggml -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+          set CCACHE_ARGS=
+          where ccache.exe >nul 2>nul && set CCACHE_ARGS=-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
+          cmake -S external/ggml -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release %CCACHE_ARGS% ^
             -DCMAKE_TOOLCHAIN_FILE=%GITHUB_WORKSPACE%/_atomic/atomic/cmake/arm64-windows-msvc-cuda.cmake ^
             -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU=OFF -DGGML_NATIVE=OFF ^
             -DGGML_CUDA=ON -DGGML_CUDA_GRAPHS=ON -DGGML_CUDA_NCCL=OFF ^
             -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF -DGGML_CCACHE=OFF ^
             -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL ^
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache ^
             "-DCMAKE_CUDA_ARCHITECTURES=%CUDA_ARCHS_CUDA13_ARM64%" || exit /b 1
           cmake --build build-cuda --target ggml-cuda -j %NUMBER_OF_PROCESSORS% || exit /b 1
 
@@ -856,6 +867,16 @@ jobs:
               ${EXPECT:+--expect-backend "$EXPECT"} $SMOKE_ESPEAK_ARG \
               --out-dir "$RUNNER_TEMP/smoke"
 
+      # The Intel macOS runners can time out reaching Hugging Face. Share the GGUF
+      # only after the Linux smoke passed. macOS checks size and SHA-256 again.
+      - name: Cache verified smoke models for macOS
+        if: matrix.id == 'linux-cpu-x64'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/audio-smoke-models
+          key: audio-smoke-macOS-${{ inputs.static_espeak && 'kokoro-' || '' }}${{ hashFiles('atomic/ci/smoke.py') }}
+
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -933,11 +954,11 @@ jobs:
   # The runner's GPU is an "Apple Paravirtual device" on which ggml's Metal kernels crash (the
   # stable-diffusion.cpp fork's experience): the archive and the server run on the CPU here,
   # --version must still list metal, and Metal is checked on real Apple Silicon.
-  # macos-15 runs what macos-26 built (deployment target 13.3).
+  # Smoke the x86_64 slice here. Core runs the same archive natively on arm64.
   smoke-macos:
     needs: [prepare, macos-arm64]
     if: always() && needs.macos-arm64.result == 'success'
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - name: Clone Atomic build files
@@ -965,7 +986,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-macos-arm64
+          name: smoke-macos-x86_64
           path: ${{ runner.temp }}/smoke
           if-no-files-found: ignore
           retention-days: 7

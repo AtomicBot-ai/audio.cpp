@@ -71,7 +71,7 @@ done
 
 The standalone packages embed the model spec, config and tokenizer. They also embed the Chinese token list when present. Q8_0 quantizes the talker and predictor projection matrices. All three packages retain the upstream codec tensors in their original precision. Pass the resulting GGUF path to the CLI or use it in a server model configuration.
 
-## Synthesize
+## Quick Start
 
 ```bash
 build/libra/bin/audiocpp_cli --family libra_tts --task tts --backend cpu \
@@ -101,11 +101,47 @@ The default `stream_chunk_policy=grow` emits one frame first, then grows each ev
 
 GGUFs converted before streaming support embed an offline-only spec. If the runtime selects that embedded spec, reconvert the GGUF or select the current spec with `--model-spec-override model_specs/libra_tts.json`. For a configured server model, use the corresponding `model_spec_override` field.
 
+## Request Options (use with `--request-option`)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `stream_chunk_policy` | `grow` | Use `grow` for progressively larger events or `fixed` for uniform events. |
+| `stream_frames_per_event` | `12` | Codec frames per fixed event or maximum frames per growing event. One frame is 80 ms of audio. |
+| `language` | `auto` | Language code or name. Auto detects the script per text chunk. |
+| `voice_id` | `nina` | Built-in speaker. |
+| `style` | unset | Speaking style name or one of the trained phrases from config.json. |
+| `instruction` | unset | Alias for style on CLI and speech API requests. |
+| `instruct` | unset | Alias for style on CLI and speech API requests. |
+| `pace` | unset | Use `slow` or `fast` with a style. |
+| `seed` | `0` | Counter-based codec sampling seed. |
+| `max_tokens` | unset | Maximum codec frames per text chunk, at 12.5 frames per second. |
+| `temperature` | `0.5` | First-code sampler temperature, strictly positive. |
+| `top_k` | `50` | First-code top-k limit. Zero disables the filter. |
+| `subtalker_temperature` | `0.5` | Residual-code sampler temperature, strictly positive. |
+| `subtalker_top_k` | `50` | Residual-code top-k limit. Zero disables the filter. |
+| `repetition_penalty` | `1.05` | First-code repetition penalty, strictly positive. |
+| `text_chunk_size` | unset | Maximum Unicode codepoints per utterance. |
+| `text_chunk_mode` | `tag_aware` | Framework text chunking policy. |
+
+## Session Options (use with `--session-option`)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `libra_tts.weight_type` | `native` | Talker and predictor weight storage. |
+| `libra_tts.attention` | `auto` | Attention implementation (`auto`, `flash` or `eager`). |
+
 ## Implementation and validation
 
 The talker and residual predictor use the original low-rank factors with the shared causal decoder and direct KV cache updates. The codec maps Libra's packed weights into the shared Qwen3 speech decoder and carries causal state between blocks. The text pipeline uses audio.cpp chunking and preserves inline event tags. With the optional `frontend/en_lexicon.tsv` and `frontend/en_acronyms.txt` assets, Libra applies English pronunciation hints before tokenization. The converter embeds these assets when present. Existing GGUFs and checkpoints without the assets fall back to plain English text. Run-on trimming is pending.
 
-To enable Japanese dictionary readings, set `AUDIOCPP_LIBRA_TTS_MECAB_DICDIR` to a UTF-8 IPADIC directory containing `dicrc` and make the MeCab shared library available. Use `AUDIOCPP_MECAB_LIBRARY` to override the library path. Libra converts recognized kanji words to hiragana and passes other text through. Open JTalk's contextual number and counter readings are outside this implementation. When the option is unset, Japanese text is passed through as written.
+To enable Japanese dictionary readings, set `AUDIOCPP_LIBRA_TTS_MECAB_DICDIR` to a UTF-8 IPADIC directory containing `dicrc` and make the MeCab shared library available. Use `AUDIOCPP_MECAB_LIBRARY` to override the library path. Libra converts recognized kanji words to hiragana and passes other text through. Open JTalk's contextual number and counter readings are outside this implementation. If MeCab cannot be loaded, set `AUDIOCPP_LIBRA_TTS_IPADIC_PATH` to a prepared IPAdic dictionary to use the shared native reader instead. The fallback warns that readings may differ; malformed dictionaries, incompatible MeCab libraries and parsing errors fail explicitly. If only the prepared dictionary is configured, the native reader is used directly. When neither dictionary variable is set, Japanese text is passed through as written.
+
+Prepare the native dictionary with the existing exporter (keep its accompanying IPAdic license):
+
+```bash
+python tools/gguf/chatterbox/chatterbox_ja_dict_prepare.py --fetch /path/to/ipadic-source --output /path/to/ipadic.dict
+export AUDIOCPP_LIBRA_TTS_IPADIC_PATH=/path/to/ipadic.dict
+```
 
 Validation used the [Hugging Face checkpoint revision a29b9e6](https://huggingface.co/Ekam/Libra-TTS/tree/a29b9e64155bffd08966f180502ca412cb358c92) and the [reference inference revision 2642632](https://github.com/ekambrar100/Libra-TTS/tree/2642632179db91866041ba1a90d0988705217a09). The CPU test used eight threads on an AMD Ryzen 9 5950X. For “Some days, the smallest moments are the ones we remember.” with the default speaking style and seed 0, the Safetensors run generated 52 frames (4.16 seconds). An independent F32 NumPy calculation of the reference loop generated 53 frames and matched the first six codec frames. Sequences can diverge after small logit changes alter sampling. CPU-only validation does not establish GPU performance.
 

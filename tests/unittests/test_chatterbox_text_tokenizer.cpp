@@ -1,5 +1,5 @@
 #include "engine/models/chatterbox/text_tokenizer.h"
-#include "engine/framework/text/japanese_kanji_reader.h"
+#include "engine/framework/text/pronunciation/japanese_kanji.h"
 
 #include "test_assert.h"
 
@@ -105,6 +105,21 @@ void test_multilingual_lowercase_matches_python_str_lower() {
         engine::test::require(
             actual == ids_for_prepared(pieces, c.prepared),
             std::string("multilingual ids for ") + c.text);
+    }
+}
+
+void test_korean_decomposition_preserves_tokenizer_behavior() {
+    auto pieces = tokenizer_pieces();
+    pieces[4] = "[ko]";
+    for (const auto * piece : {"\u1112", "\u1161", "\u11ab", "\u1100", "\u1173", "\u11af"})
+        pieces.emplace_back(piece);
+    const auto path = write_tokenizer(pieces);
+    const auto tokenizer = chatterbox::load_chatterbox_english_tokenizer(path);
+    fs::remove(path);
+    for (const auto * input : {"한글", "  한글  ", "\u1112\u1161\u11ab\u1100\u1173\u11af"}) {
+        const auto actual = chatterbox::encode_chatterbox_multilingual_text(*tokenizer, input, "ko");
+        engine::test::require(actual == ids_for_prepared(
+            pieces, "\u1112\u1161\u11ab\u1100\u1173\u11af", "ko"), "Korean Jamo and trimming");
     }
 }
 
@@ -355,7 +370,15 @@ void test_truncated_japanese_dictionary_is_refused() {
 
 int main() {
     try {
+        using chatterbox::normalize_chatterbox_tts_text;
+        engine::test::require(normalize_chatterbox_tts_text("ß is\u00a0a letter…", false) == "SS is a letter,",
+                              "English initial expansion and pause");
+        engine::test::require(normalize_chatterbox_tts_text("  hello。", false) == "hello。.",
+                              "English capitalization precedes trimming");
+        engine::test::require(normalize_chatterbox_tts_text("hello。", true) == "Hello。",
+                              "multilingual sentence endings");
         test_multilingual_lowercase_matches_python_str_lower();
+        test_korean_decomposition_preserves_tokenizer_behavior();
         test_chinese_is_written_as_cangjie_codes();
         test_japanese_kanji_are_read_as_hiragana();
         test_truncated_japanese_dictionary_is_refused();
