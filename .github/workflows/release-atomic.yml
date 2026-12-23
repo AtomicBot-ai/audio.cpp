@@ -867,6 +867,16 @@ jobs:
               ${EXPECT:+--expect-backend "$EXPECT"} $SMOKE_ESPEAK_ARG \
               --out-dir "$RUNNER_TEMP/smoke"
 
+      # The Intel macOS runners can time out reaching Hugging Face. Share the GGUF
+      # only after the Linux smoke passed. macOS checks size and SHA-256 again.
+      - name: Cache verified smoke models for macOS
+        if: matrix.id == 'linux-cpu-x64'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/audio-smoke-models
+          key: audio-smoke-macOS-${{ inputs.static_espeak && 'kokoro-' || '' }}${{ hashFiles('atomic/ci/smoke.py') }}
+
       - if: always()
         uses: actions/upload-artifact@v4
         with:
