@@ -270,7 +270,7 @@ jobs:
         id: mac_cache
         continue-on-error: true
         timeout-minutes: 3
-        uses: ggml-org/ccache-action@v1.2.21
+        uses: ggml-org/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           install: binary
           key: release-atomic-macos-universal-${{ runner.arch }}
@@ -499,7 +499,7 @@ jobs:
         run: bash _atomic/atomic/ci/apply-patches.sh
       - name: ccache
         continue-on-error: true
-        uses: ggml-org/ccache-action@v1.2.21
+        uses: ggml-org/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: release-atomic-${{ matrix.id }}
           max-size: ${{ startsWith(matrix.variant, 'cuda') && '2G' || '1G' }}
@@ -646,7 +646,7 @@ jobs:
       # so the Build step uses ccache only if this step put it on PATH.
       - name: ccache
         continue-on-error: true
-        uses: ggml-org/ccache-action@v1.2.21
+        uses: ggml-org/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: release-atomic-win-cpu-arm64
           max-size: 1G
@@ -753,7 +753,7 @@ jobs:
         run: bash _atomic/atomic/ci/apply-patches.sh
       - name: ccache
         continue-on-error: true
-        uses: ggml-org/ccache-action@v1.2.21
+        uses: ggml-org/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: release-atomic-win-cuda13-arm64
           max-size: 2G
